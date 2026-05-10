@@ -6,6 +6,27 @@ import networkx as nx
 
 from models import DigitizedField, GraphViolation
 
+# ---------------------------------------------------------------------------
+# Graph validation constants
+# ---------------------------------------------------------------------------
+
+#: Maximum vertical distance (in PDF points) between bbox centres for two
+#: fields to be considered in the same row.
+SAME_ROW_TOLERANCE_PT = 18
+
+#: Maximum horizontal distance (in PDF points) between bbox centres for two
+#: fields to be considered in the same column.
+SAME_COL_TOLERANCE_PT = 42
+
+#: Maximum allowed columns per row (from the assignment spec).
+MAX_ROW_COLUMNS = 12
+
+#: Adjacent cells differing by more than this factor trigger a violation.
+ADJACENT_JUMP_FACTOR = 10
+
+#: Default graph neighbourhood radius used for RAG context retrieval.
+RAG_NEIGHBOURHOOD_RADIUS = 2
+
 
 GRAPH_SCHEMA = {
     "nodes": {
@@ -89,8 +110,8 @@ class DocumentGraph:
                 by_page_row.setdefault((field.page, field.row), []).append(field)
         violations = []
         for (_, _), row_fields in by_page_row.items():
-            if len(row_fields) > 12:
-                violations.append(GraphViolation("row_width", "A row cannot have more than 12 columns.", [f.id for f in row_fields], "high"))
+            if len(row_fields) > MAX_ROW_COLUMNS:
+                violations.append(GraphViolation("row_width", f"A row cannot have more than {MAX_ROW_COLUMNS} columns.", [f.id for f in row_fields], "high"))
         return violations
 
     def _monotonic_column_violations(self) -> list[GraphViolation]:
@@ -119,13 +140,13 @@ class DocumentGraph:
             av, bv = _number(a.text), _number(b.text)
             if av is None or bv is None or av == 0 or bv == 0:
                 continue
-            if max(abs(av / bv), abs(bv / av)) > 10 and not _has_separator_between(a, b):
+            if max(abs(av / bv), abs(bv / av)) > ADJACENT_JUMP_FACTOR and not _has_separator_between(a, b):
                 violations.append(GraphViolation("adjacent_10x_jump", "Adjacent cells differ by more than 10x without a separator.", [a.id, b.id], "medium"))
         return violations
 
 
 def graph_rag_context(graph: DocumentGraph, field_ids: list[str]) -> str:
-    fields = graph.retrieve_neighborhood(field_ids, radius=2)
+    fields = graph.retrieve_neighborhood(field_ids, radius=RAG_NEIGHBOURHOOD_RADIUS)
     return "\n".join(f"{field.id}: page={field.page} bbox={field.bbox} text={field.text}" for field in fields)
 
 
@@ -141,11 +162,11 @@ def _closest(
 
 
 def _same_row(a: DigitizedField, b: DigitizedField) -> bool:
-    return abs(((a.bbox[1] + a.bbox[3]) / 2) - ((b.bbox[1] + b.bbox[3]) / 2)) < 18
+    return abs(((a.bbox[1] + a.bbox[3]) / 2) - ((b.bbox[1] + b.bbox[3]) / 2)) < SAME_ROW_TOLERANCE_PT
 
 
 def _same_col(a: DigitizedField, b: DigitizedField) -> bool:
-    return abs(((a.bbox[0] + a.bbox[2]) / 2) - ((b.bbox[0] + b.bbox[2]) / 2)) < 42
+    return abs(((a.bbox[0] + a.bbox[2]) / 2) - ((b.bbox[0] + b.bbox[2]) / 2)) < SAME_COL_TOLERANCE_PT
 
 
 def _distance(a, b) -> float:

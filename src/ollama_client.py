@@ -10,7 +10,7 @@ import requests
 
 
 class OllamaClient:
-    def __init__(self, base_url: str | None = None, timeout: float = 90.0) -> None:
+    def __init__(self, base_url: str | None = None, timeout: float = 180.0) -> None:
         self.base_url = (base_url or os.getenv("OLLAMA_BASE_URL") or "http://localhost:11434").rstrip("/")
         self.timeout = timeout
 

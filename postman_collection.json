@@ -1,0 +1,196 @@
+{
+  "info": {
+    "name": "LINNAEA Task 2 - Digitizer API",
+    "description": "Full API test collection for the Local Agentic VLM Digitizer",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://localhost:8000"
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Root - API Info",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{base_url}}/",
+          "host": ["{{base_url}}"],
+          "path": [""]
+        },
+        "description": "Returns API name, version, workflow description, and available endpoints."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status 200', () => pm.response.to.have.status(200));",
+              "pm.test('Has app_name', () => {",
+              "    const json = pm.response.json();",
+              "    pm.expect(json.app_name).to.eql('Local Agentic VLM Digitizer');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Health Check",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{base_url}}/health",
+          "host": ["{{base_url}}"],
+          "path": ["health"]
+        },
+        "description": "Readiness probe. Returns status=ready when the server is up."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status 200', () => pm.response.to.have.status(200));",
+              "pm.test('Status is ready', () => {",
+              "    pm.expect(pm.response.json().status).to.eql('ready');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Digitize - Upload Image",
+      "request": {
+        "method": "POST",
+        "header": [],
+        "body": {
+          "mode": "formdata",
+          "formdata": [
+            {
+              "key": "file",
+              "type": "file",
+              "src": "",
+              "description": "Select a PDF or image file (JPG/PNG) from data/ folder"
+            }
+          ]
+        },
+        "url": {
+          "raw": "{{base_url}}/digitize",
+          "host": ["{{base_url}}"],
+          "path": ["digitize"]
+        },
+        "description": "Upload a PDF or image file. Returns full digitization JSON with fields, bboxes, confidence scores, hypotheses, violations, recovery actions, trust map, graph schema, and cypher queries."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status 200', () => pm.response.to.have.status(200));",
+              "pm.test('Has fields array', () => {",
+              "    const json = pm.response.json();",
+              "    pm.expect(json).to.have.property('fields');",
+              "    pm.expect(json.fields).to.be.an('array');",
+              "});",
+              "pm.test('Has graph_schema', () => {",
+              "    pm.expect(pm.response.json()).to.have.property('graph_schema');",
+              "});",
+              "pm.test('Has cypher_equivalent', () => {",
+              "    pm.expect(pm.response.json().cypher_equivalent).to.be.an('array');",
+              "});",
+              "pm.test('Has trust_map', () => {",
+              "    pm.expect(pm.response.json()).to.have.property('trust_map');",
+              "});",
+              "pm.test('Has review decision', () => {",
+              "    pm.expect(pm.response.json().review).to.have.property('accepted');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Correct - Human Correction",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n    \"page\": 1,\n    \"bbox\": [100.0, 200.0, 300.0, 400.0],\n    \"corrected_value\": \"42\"\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/correct",
+          "host": ["{{base_url}}"],
+          "path": ["correct"]
+        },
+        "description": "Submit a human correction for a specific bbox region. Updates the coordinate trust map."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status 200', () => pm.response.to.have.status(200));",
+              "pm.test('Status is updated', () => {",
+              "    pm.expect(pm.response.json().status).to.eql('updated');",
+              "});",
+              "pm.test('Trust map returned', () => {",
+              "    pm.expect(pm.response.json()).to.have.property('trust_map');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. Trust Map - Page 1",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{base_url}}/trust_map/1",
+          "host": ["{{base_url}}"],
+          "path": ["trust_map", "1"]
+        },
+        "description": "Export coordinate trust data for page 1. Shows per-bbox trust scores and history of corrections/violations."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status 200', () => pm.response.to.have.status(200));",
+              "pm.test('Has regions array', () => {",
+              "    pm.expect(pm.response.json()).to.have.property('regions');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "6. Swagger Docs",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{base_url}}/docs",
+          "host": ["{{base_url}}"],
+          "path": ["docs"]
+        },
+        "description": "Opens the interactive Swagger UI documentation (open in browser instead)."
+      }
+    }
+  ]
+}

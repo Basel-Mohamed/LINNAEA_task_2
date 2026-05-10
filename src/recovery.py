@@ -3,6 +3,20 @@ from __future__ import annotations
 from models import BBox, DigitizedField, GraphViolation, RecoveryAction
 from trust_map import CoordinateTrustMap
 
+# ---------------------------------------------------------------------------
+# Recovery constants
+# ---------------------------------------------------------------------------
+
+#: Amount (in PDF points) to expand a violation bbox in each direction
+#: when planning a recovery action.
+BBOX_EXPANSION_PT = 36.0
+
+#: Trust delta applied to a region when a graph violation is detected.
+VIOLATION_TRUST_DELTA = -0.18
+
+#: Trust delta applied when a human submits a correction.
+HUMAN_CORRECTION_TRUST_DELTA = 0.12
+
 RECOVERY_STRATEGIES = [
     "vertical_then_horizontal_segmentation",
     "horizontal_then_vertical_segmentation",
@@ -23,15 +37,15 @@ class SelfHealingRegistry:
                 continue
             page = affected[0].page
             bbox = _union_bbox([field.bbox for field in affected])
-            expanded = _expand_bbox(bbox, amount=36.0)
+            expanded = _expand_bbox(bbox, amount=BBOX_EXPANSION_PT)
             strategy = RECOVERY_STRATEGIES[idx % len(RECOVERY_STRATEGIES)]
             reason = f"{violation.rule}: {violation.message}"
             actions.append(RecoveryAction(strategy, page, expanded, reason, [field.id for field in affected]))
-            self.trust_map.update_region(page, expanded, delta=-0.18, reason=reason)
+            self.trust_map.update_region(page, expanded, delta=VIOLATION_TRUST_DELTA, reason=reason)
         return actions
 
     def apply_human_correction(self, page: int, bbox: BBox, corrected_value: str) -> None:
-        self.trust_map.update_region(page, bbox, delta=0.12, reason=f"human_correction:{corrected_value}")
+        self.trust_map.update_region(page, bbox, delta=HUMAN_CORRECTION_TRUST_DELTA, reason=f"human_correction:{corrected_value}")
 
 
 def targeted_3x3_neighborhood(seed_fields: list[DigitizedField], all_fields: list[DigitizedField]) -> list[DigitizedField]:

@@ -9,15 +9,11 @@ from PIL import Image, ImageDraw
 from confidence import PlattCalibrator
 from graph_rag import DocumentGraph, graph_rag_context
 from models import DigitizedField
-from ocr import OcrEngine
+from ocr import OcrEngine, PAGE_HEIGHT_PT, PAGE_WIDTH_PT
 from recovery import SelfHealingRegistry, targeted_3x3_neighborhood
 from trust_map import CoordinateTrustMap
 from vlm_agents import ReviewerAgent, VlmAgent
-from workflow import _cleanup, _is_ambiguous, build_reading_order_hypotheses
-
-
-PAGE_WIDTH_PT = 612.0
-PAGE_HEIGHT_PT = 792.0
+from workflow import MAX_RAG_AMBIGUOUS_IDS, _cleanup, _is_ambiguous, build_reading_order_hypotheses
 
 
 def run_visual_flow(
@@ -44,7 +40,7 @@ def run_visual_flow(
 
         graph = DocumentGraph(fields)
         ambiguous_ids = [field.id for field in fields if _is_ambiguous(field, fields)]
-        context = graph_rag_context(graph, ambiguous_ids[:5]) if ambiguous_ids else ""
+        context = graph_rag_context(graph, ambiguous_ids[:MAX_RAG_AMBIGUOUS_IDS]) if ambiguous_ids else ""
         written.extend(_write_stage(page_images, output_dir, "03_graph_rag", fields=fields))
 
         secondary_vlm = VlmAgent(
@@ -184,10 +180,17 @@ def _to_pixels(
 
 
 def _calibrate(fields: list[DigitizedField], trust_map: CoordinateTrustMap) -> None:
+    from workflow import (  # noqa: PLC0415
+        SPATIAL_CONSISTENCY_AMBIGUOUS,
+        SPATIAL_CONSISTENCY_CLEAR,
+        VLM_AGREEMENT_MULTI,
+        VLM_AGREEMENT_SINGLE,
+    )
+
     calibrator = PlattCalibrator()
     for field in fields:
-        vlm_agreement = 0.82 if len(field.metadata.get("vlm_models", [])) >= 2 else 0.55
-        spatial_consistency = 0.55 if _is_ambiguous(field, fields) else 0.85
+        vlm_agreement = VLM_AGREEMENT_MULTI if len(field.metadata.get("vlm_models", [])) >= 2 else VLM_AGREEMENT_SINGLE
+        spatial_consistency = SPATIAL_CONSISTENCY_AMBIGUOUS if _is_ambiguous(field, fields) else SPATIAL_CONSISTENCY_CLEAR
         field.confidence = calibrator.from_signals(
             ocr_confidence=field.confidence,
             vlm_agreement=vlm_agreement,

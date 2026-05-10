@@ -16,6 +16,38 @@ import requests
 from models import DigitizedField
 from ollama_client import OllamaClient
 
+# ---------------------------------------------------------------------------
+# VLM agent constants
+# ---------------------------------------------------------------------------
+
+#: Confidence floor / ceiling applied to VLM-returned scores.
+VLM_CONFIDENCE_FLOOR = 0.01
+VLM_CONFIDENCE_CEILING = 0.99
+
+#: Maximum fields sent to the primary/secondary VLM prompt.
+PROMPT_FIELD_LIMIT = 80
+
+#: Maximum fields sent to the reviewer prompt.
+REVIEW_FIELD_LIMIT = 120
+
+#: Confidence threshold below which a field is flagged for review.
+LOW_CONFIDENCE_THRESHOLD = 0.45
+
+#: Maximum characters from a diagram's text used in the fallback description.
+DESCRIPTION_TRUNCATION = 120
+
+#: Fallback Y-axis increment when generating synthetic bboxes (points).
+FALLBACK_BBOX_Y_INCREMENT = 60.0
+
+#: Fallback width of a synthetic bbox (points).
+FALLBACK_BBOX_WIDTH = 500.0
+
+#: Fallback height of a synthetic bbox (points).
+FALLBACK_BBOX_HEIGHT = 50.0
+
+#: Default confidence score for VLM extraction if missing.
+DEFAULT_VLM_EXTRACTION_CONFIDENCE = 0.70
+
 
 class VlmAgent:
     def __init__(
@@ -59,7 +91,7 @@ class VlmAgent:
             data = self.client.generate_json(
                 model=self.model,
                 prompt=prompt,
-                image_paths=image_paths,   # ← images now wired through
+                image_paths=image_paths,
             )
         except requests.RequestException as exc:
             fields = self._fallback(fields)
@@ -80,6 +112,98 @@ class VlmAgent:
 
         return fields
 
+    def extract_from_images(
+        self,
+        image_paths: list[str],
+        page_offset: int = 1,
+    ) -> list[DigitizedField]:
+        """Extract fields directly from images when OCR returns nothing.
+
+        This is the critical fallback path: when PaddleOCR is unavailable
+        (e.g. Windows OneDNN crash), the VLM reads the image and produces
+        the initial set of DigitizedFields that the rest of the pipeline
+        can enrich, validate, and review.
+
+        Parameters
+        ----------
+        image_paths:
+            One image path per page.
+        page_offset:
+            Page number to start counting from (default 1).
+
+        Returns
+        -------
+        list[DigitizedField]:
+            Fields extracted by the VLM.  If Ollama is offline, returns an
+            empty list.
+        """
+        if not self.client.is_available():
+            return []
+
+        all_fields: list[DigitizedField] = []
+        for page_idx, img_path in enumerate(image_paths, start=page_offset):
+            try:
+                data = self.client.generate_json(
+                    model=self.model,
+                    prompt=_extraction_prompt(),
+                    image_paths=[img_path],
+                )
+            except requests.RequestException:
+                continue
+
+            raw_fields = data.get("fields", [])
+            if not isinstance(raw_fields, list):
+                continue
+
+            for order, item in enumerate(raw_fields):
+                if not isinstance(item, dict):
+                    continue
+                text = str(item.get("text", "")).strip()
+                if not text:
+                    continue
+
+                kind = str(item.get("kind", "text"))
+                if kind not in ("text", "formula", "diagram", "cell", "stamp", "crossed_out"):
+                    kind = _classify_vlm(text)
+
+                # Parse bbox — VLM may return approximate pixel coords or
+                # normalised values; clamp to reasonable range.
+                raw_bbox = item.get("bbox", [])
+                if isinstance(raw_bbox, list) and len(raw_bbox) == 4:
+                    try:
+                        bbox = tuple(float(v) for v in raw_bbox)
+                    except (ValueError, TypeError):
+                        bbox = (0.0, order * FALLBACK_BBOX_Y_INCREMENT, FALLBACK_BBOX_WIDTH, order * FALLBACK_BBOX_Y_INCREMENT + FALLBACK_BBOX_HEIGHT)
+                else:
+                    bbox = (0.0, order * FALLBACK_BBOX_Y_INCREMENT, FALLBACK_BBOX_WIDTH, order * FALLBACK_BBOX_Y_INCREMENT + FALLBACK_BBOX_HEIGHT)
+
+                row = item.get("row", order)
+                col = item.get("col")
+                confidence = float(item.get("confidence", DEFAULT_VLM_EXTRACTION_CONFIDENCE))
+                confidence = max(VLM_CONFIDENCE_FLOOR, min(VLM_CONFIDENCE_CEILING, confidence))
+
+                fld = DigitizedField(
+                    id=f"p{page_idx}_f{len(all_fields)}",
+                    page=page_idx,
+                    kind=kind,
+                    text=text,
+                    bbox=bbox,
+                    engine=f"vlm_extract:{self.model}",
+                    confidence=confidence,
+                    reading_order=len(all_fields),
+                    row=row,
+                    col=col,
+                    latex=item.get("latex"),
+                    diagram_type=item.get("diagram_type"),
+                    labels=item.get("labels", []),
+                    description=item.get("description"),
+                )
+                fld.metadata["vlm_models"] = [self.model]
+                fld.metadata["extraction_source"] = "vlm_fallback"
+                all_fields.append(fld)
+
+        return all_fields
+
     # ------------------------------------------------------------------
     # Private helpers
     # ------------------------------------------------------------------
@@ -94,7 +218,7 @@ class VlmAgent:
                 field.labels = _diagram_labels(field.text)
                 field.description = (
                     field.description
-                    or f"Diagram-like region mentioning: {field.text[:120]}"
+                    or f"Diagram-like region mentioning: {field.text[:DESCRIPTION_TRUNCATION]}"
                 )
             field.metadata.setdefault("vlm_models", []).append(
                 f"{self.model}:offline_fallback"
@@ -109,7 +233,7 @@ class VlmAgent:
         if isinstance(labels, list):
             field.labels = [str(label) for label in labels]
         if isinstance(update.get("confidence"), int | float):
-            field.confidence = max(0.01, min(0.99, float(update["confidence"])))
+            field.confidence = max(VLM_CONFIDENCE_FLOOR, min(VLM_CONFIDENCE_CEILING, float(update["confidence"])))
 
 
 # ---------------------------------------------------------------------------
@@ -159,7 +283,7 @@ class ReviewerAgent(VlmAgent):
                     {fid for v in violations for fid in v.get("field_ids", [])}
                 ),
             }
-        low_conf = [f.id for f in fields if f.confidence < 0.45]
+        low_conf = [f.id for f in fields if f.confidence < LOW_CONFIDENCE_THRESHOLD]
         return {
             "accepted": not low_conf,
             "feedback": (
@@ -182,7 +306,7 @@ def _prompt(role: str, fields: list[DigitizedField], context: str) -> str:
             "bbox": f.bbox,
             "page": f.page,
         }
-        for f in fields[:80]
+        for f in fields[:PROMPT_FIELD_LIMIT]
     ]
     return (
         f"You are the {role} in a medical-note digitization pipeline. "
@@ -209,7 +333,7 @@ def _review_prompt(
             "confidence": round(f.confidence, 4),
             "neighbors": f.metadata.get("neighbor_relationships", {}),
         }
-        for f in fields[:120]
+        for f in fields[:REVIEW_FIELD_LIMIT]
     ]
     return (
         "You are the final reviewer in an OCR -> VLM -> VLM -> reviewer digitization workflow. "
@@ -245,3 +369,34 @@ def _diagram_type(text: str) -> str:
 
 def _diagram_labels(text: str) -> list[str]:
     return [lbl for lbl in ("x", "y", "axis", "A", "B", "C", "O", "r") if lbl in text]
+
+
+def _extraction_prompt() -> str:
+    """Prompt sent to the VLM for full-page extraction (OCR fallback)."""
+    return (
+        "You are a document-digitization assistant. Look at this image carefully. "
+        "It contains handwritten or printed text, mathematical formulas, and possibly diagrams.\n\n"
+        "Extract EVERY visible item and return strict JSON with a single key 'fields' "
+        "containing an array of objects. For EACH item include:\n"
+        "- \"text\": the exact text as written (use ^ for superscripts, e.g. a^2)\n"
+        "- \"kind\": one of \"formula\", \"text\", \"diagram\", \"cell\"\n"
+        "- \"latex\": LaTeX representation (for formulas only, e.g. \"a^{2} + b^{2}\")\n"
+        "- \"bbox\": [x1, y1, x2, y2] approximate pixel coordinates of the bounding box\n"
+        "- \"confidence\": your confidence 0.0 to 1.0\n"
+        "- \"row\": the line number (0-indexed from top)\n\n"
+        "For diagrams: set kind to \"diagram\", add \"diagram_type\" (e.g. \"right_triangle\"), "
+        "\"labels\" (array of visible labels), and \"description\" (what the diagram shows). "
+        "Do NOT OCR diagrams as text.\n\n"
+        "Preserve the reading order: top to bottom, left to right.\n"
+        "Return ONLY valid JSON, no markdown fences, no explanation."
+    )
+
+
+def _classify_vlm(text: str) -> str:
+    """Simple classifier for text returned by VLM extraction."""
+    import re
+    if re.search(r"[=+\-*/^]|\\frac|\\sum|\\int", text) and re.search(r"\d|[a-zA-Z]", text):
+        return "formula"
+    if re.fullmatch(r"[\d.,xX/% \-]+", text.strip()):
+        return "cell"
+    return "text"

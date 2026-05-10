@@ -7,6 +7,23 @@ from typing import Any
 
 from models import BBox
 
+# ---------------------------------------------------------------------------
+# Trust map constants
+# ---------------------------------------------------------------------------
+
+#: Minimum IOU overlap to consider two bboxes as referring to the same region.
+IOU_MATCH_THRESHOLD = 0.35
+
+#: Default trust score for regions not yet seen in the trust map.
+DEFAULT_TRUST = 0.72
+
+#: Fallback trust when a region exists in the map but has no explicit score.
+FALLBACK_REGION_TRUST = 0.5
+
+#: Absolute floor and ceiling for trust scores.
+TRUST_FLOOR = 0.05
+TRUST_CEILING = 0.99
+
 
 class CoordinateTrustMap:
     def __init__(self, path: str | Path | None = None) -> None:
@@ -21,20 +38,20 @@ class CoordinateTrustMap:
     def trust_for(self, page_id: int, bbox: BBox) -> float:
         regions = self.page(page_id)["regions"]
         for region in regions:
-            if _iou(tuple(region["bbox"]), bbox) > 0.35:
-                return float(region.get("trust", 0.5))
-        return 0.72
+            if _iou(tuple(region["bbox"]), bbox) > IOU_MATCH_THRESHOLD:
+                return float(region.get("trust", FALLBACK_REGION_TRUST))
+        return DEFAULT_TRUST
 
     def update_region(self, page_id: int, bbox: BBox, *, delta: float, reason: str) -> None:
         page = self.page(page_id)
         regions = page["regions"]
         for region in regions:
-            if _iou(tuple(region["bbox"]), bbox) > 0.35:
-                region["trust"] = max(0.05, min(0.99, float(region.get("trust", 0.5)) + delta))
+            if _iou(tuple(region["bbox"]), bbox) > IOU_MATCH_THRESHOLD:
+                region["trust"] = max(TRUST_FLOOR, min(TRUST_CEILING, float(region.get("trust", FALLBACK_REGION_TRUST)) + delta))
                 region.setdefault("history", []).append(reason)
                 self.save()
                 return
-        regions.append({"bbox": list(bbox), "trust": max(0.05, min(0.99, 0.72 + delta)), "history": [reason]})
+        regions.append({"bbox": list(bbox), "trust": max(TRUST_FLOOR, min(TRUST_CEILING, DEFAULT_TRUST + delta)), "history": [reason]})
         self.save()
 
     def export(self) -> dict[str, Any]:

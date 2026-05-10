@@ -3,10 +3,25 @@ from __future__ import annotations
 import math
 
 
+# ---------------------------------------------------------------------------
+# Calibration constants
+# ---------------------------------------------------------------------------
+
+#: Default Platt sigmoid parameters (a * x + b inside the logit).
+DEFAULT_PLATT_A = 1.35
+DEFAULT_PLATT_B = -0.45
+
+#: Signal fusion weights for the multi-source calibrator.  Must sum to 1.0.
+W_OCR = 0.35
+W_VLM = 0.25
+W_SPATIAL = 0.25
+W_TRUST = 0.15
+
+
 class PlattCalibrator:
     """Small Platt-style sigmoid calibrator with conservative defaults."""
 
-    def __init__(self, a: float = 1.35, b: float = -0.45) -> None:
+    def __init__(self, a: float = DEFAULT_PLATT_A, b: float = DEFAULT_PLATT_B) -> None:
         self.a = a
         self.b = b
 
@@ -24,9 +39,9 @@ class PlattCalibrator:
         trust: float,
     ) -> float:
         raw = (
-            0.35 * ocr_confidence
-            + 0.25 * vlm_agreement
-            + 0.25 * spatial_consistency
-            + 0.15 * trust
+            W_OCR * ocr_confidence
+            + W_VLM * vlm_agreement
+            + W_SPATIAL * spatial_consistency
+            + W_TRUST * trust
         )
         return self.calibrate(raw)
