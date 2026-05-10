@@ -1,0 +1,15 @@
+[project]
+name = "local-agentic-vlm-digitizer"
+version = "0.1.0"
+description = "Handwritten medical note digitization: PaddleOCR + local VLMs via Ollama"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+markers = [
+    "e2e: tests that require explicit local input files or longer-running dependencies",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]

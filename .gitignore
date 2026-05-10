@@ -1,0 +1,59 @@
+# Virtual environments
+venv/
+.venv/
+env/
+ENV/
+
+# Python caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Packaging/build artifacts
+build/
+dist/
+*.egg-info/
+pip-wheel-metadata/
+
+# Local runtime outputs
+outputs/
+*.log
+*.sqlite
+*.db
+
+# Temporary folders created by tooling/tests
+.tmp/
+tmp/
+temp/
+pytest_tmp/
+.pytest_tmp/
+
+# Local environment/config
+.env
+.env.*
+!.env.example
+
+# IDE/editor files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Large local documents/data
+*.pdf
+*.png
+*.jpg
+*.jpeg
+*.tif
+*.tiff
